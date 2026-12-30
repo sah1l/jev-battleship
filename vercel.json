@@ -1,6 +1,7 @@
 {
   "functions": {
-    "api/shot.js": { "maxDuration": 10 }
+    "api/shot.js": { "maxDuration": 12 },
+    "api/event.js": { "maxDuration": 5 }
   },
   "headers": [
     {

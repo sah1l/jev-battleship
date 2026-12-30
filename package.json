@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node server.mjs",
     "test": "node --test",
+    "stats": "node stats.mjs",
     "arena": "node arena/arena.mjs"
   },
   "engines": {

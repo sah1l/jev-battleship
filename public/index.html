@@ -306,6 +306,7 @@
     <span class="mark" aria-hidden="true"></span>
     <p id="status" role="status" aria-live="polite"></p>
     <button class="btn retry" id="retry" type="button" hidden>Ask Jev again</button>
+    <button class="btn retry" id="rematch" type="button" hidden>Play again</button>
   </div>
 
   <div class="views" role="group" aria-label="Chart to show">
@@ -363,6 +364,8 @@
 </dialog>
 
 <script type="module">
+import { scoreRows } from './score.js';
+
 const N = 8;
 
 const FLEET = [
@@ -515,6 +518,9 @@ function overprint(probs) {
   });
 }
 
+// Jev charges the same rate for tokens read and written.
+const spent = () => '$' + ((stats.tokens + stats.outputTokens) * PRICE_PER_TOKEN).toFixed(4);
+
 function telemetry() {
   if (!stats.ms.length) return;
   const avg = Math.round(stats.ms.reduce((a, b) => a + b, 0) / stats.ms.length);
@@ -522,7 +528,7 @@ function telemetry() {
   $('t-last').textContent = `${stats.ms[stats.ms.length - 1]} ms`;
   $('t-avg').textContent = `${avg} ms`;
   $('t-tokens').textContent = stats.tokens >= 1000 ? `${Math.round(stats.tokens / 1000)}k` : String(stats.tokens);
-  $('t-cost').textContent = '$' + (stats.tokens * PRICE_PER_TOKEN).toFixed(4);
+  $('t-cost').textContent = spent();
 }
 
 function setView(view) {
@@ -536,6 +542,26 @@ const say = (text, thinking = false) => {
   els.log.classList.toggle('thinking', thinking);
   els.myNeat.classList.toggle('reading', thinking);
 };
+
+// Anonymous game log: a random id per game and the running totals, nothing about the player.
+let game = null;
+const progress = () => ({ shots: stats.shots, jevShots: stats.jevShots, hits: FLEET_CELLS - cellsLeft(jev), jevHits: FLEET_CELLS - cellsLeft(me) });
+function track(type) {
+  const seconds = Math.round((Date.now() - game.started) / 1000);
+  try { navigator.sendBeacon('/api/event', JSON.stringify({ type, game: game.id, ...progress(), seconds })); } catch {}
+}
+function newGame() {
+  const hex = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  game = { id: hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-'), started: Date.now(), leftAt: -1 };
+  track('started');
+}
+// Hiding the page is the last thing a browser reliably reports before a tab closes. The player may
+// come back, so this is only where the game stood: a later event for the same game replaces it.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden' || !game || phase === 'over' || game.leftAt === stats.shots) return;
+  game.leftAt = stats.shots;
+  track('left');
+});
 
 function boardForJev() {
   return me.shots.map(s => s === 'miss' ? 'o' : s === 'hit' ? 'x' : s === 'sunk' ? '#' : '.').join('');
@@ -553,9 +579,8 @@ async function askJev() {
       body: JSON.stringify({ board, remaining }),
       signal: ctl.signal,
     });
-    clearTimeout(timer);
-    if (!res.ok) throw new Error('status ' + res.status);
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
     const probs = new Array(N * N).fill(0);
     for (const [key, p] of Object.entries(data.probabilities || {})) {
       const i = ROWS.indexOf(key[0]) * N + Number(key.slice(1)) - 1;
@@ -563,7 +588,7 @@ async function askJev() {
     }
     const target = ROWS.indexOf(data.choice[0]) * N + Number(data.choice.slice(1)) - 1;
     if (board[target] !== '.') throw new Error('illegal choice');
-    return { target, probs, ms: data.ms, tokens: data.tokens || 0 };
+    return { target, probs, ms: data.ms, tokens: data.tokens || 0, outputTokens: data.outputTokens || 0 };
   } finally {
     clearTimeout(timer);
   }
@@ -582,6 +607,11 @@ async function humanShot(i) {
   jevTurn();
 }
 
+const EXCUSES = {
+  slow_down: 'Too many shots from your network. Wait a minute, then ask Jev again.',
+  daily_limit: 'Jev has fired all its shots for today. Come back tomorrow.',
+};
+
 async function jevTurn() {
   phase = 'busy';
   $('retry').hidden = true;
@@ -589,14 +619,15 @@ async function jevTurn() {
   say('Jev is reading your waters.', true);
   let shot;
   try { shot = await askJev(); }
-  catch {
+  catch (err) {
     phase = 'jev-error';
-    say('Jev did not answer. Ask it again to carry on.');
+    say(EXCUSES[err.message] || 'Jev did not answer. Ask it again to carry on.');
     $('retry').hidden = false;
     return;
   }
   stats.jevShots++;
   stats.tokens += shot.tokens;
+  stats.outputTokens += shot.outputTokens;
   stats.ms.push(shot.ms);
   say('Jev is reading your waters.', false);
   overprint(shot.probs);
@@ -631,13 +662,13 @@ function shareGrid() {
 
 function finish(won) {
   phase = 'over';
+  track('finished');
+  // The dialog can be dismissed to look at the charts, so the way on is not only inside it.
+  $('rematch').hidden = false;
   paint();
   const jevNeeded = cellsLeft(me);
   const iNeeded = cellsLeft(jev);
-  const landed = FLEET_CELLS - iNeeded;
-  const rows = won
-    ? [['Win', 500], [`${N * N - stats.shots} shots to spare`, 10 * (N * N - stats.shots)], [`Jev still needed ${jevNeeded} hits`, 25 * jevNeeded]]
-    : [[`${landed} hits landed`, 25 * landed]];
+  const rows = scoreRows(progress());
   const score = rows.reduce((n, r) => n + r[1], 0);
 
   let best = 0;
@@ -649,7 +680,7 @@ function finish(won) {
   const bits = [won
     ? `Its fleet went down in ${stats.shots} shots, with Jev ${jevNeeded} ${jevNeeded === 1 ? 'hit' : 'hits'} from beating you.`
     : `Jev needed ${stats.jevShots} shots. You were ${iNeeded} ${iNeeded === 1 ? 'hit' : 'hits'} short.`];
-  if (avg) bits.push(`It answered in ${avg} ms on average, for ${'$' + (stats.tokens * PRICE_PER_TOKEN).toFixed(4)}.`);
+  if (avg) bits.push(`It answered in ${avg} ms on average, for ${spent()}.`);
   $('result-sum').textContent = bits.join(' ');
   $('score').textContent = score.toLocaleString('en-US');
   $('best').textContent = score > best && best ? `new best, up from ${best.toLocaleString('en-US')}` : best > score ? `your best: ${best.toLocaleString('en-US')}` : 'points';
@@ -683,7 +714,9 @@ function reset() {
   jev = newSide();
   phase = 'setup';
   $('retry').hidden = true;
-  stats = { shots: 0, jevShots: 0, tokens: 0, ms: [] };
+  $('rematch').hidden = true;
+  game = null;
+  stats = { shots: 0, jevShots: 0, tokens: 0, outputTokens: 0, ms: [] };
   overprint(new Array(N * N).fill(0));
   els.tele.hidden = true;
   els.aimNote.textContent = '';
@@ -697,12 +730,14 @@ $('retry').addEventListener('click', () => { if (phase === 'jev-error') jevTurn(
 $('shuffle').addEventListener('click', () => { me.ships = placeFleet(); paint(); });
 $('start').addEventListener('click', () => {
   phase = 'human';
+  newGame();
   els.setup.hidden = true;
   setView('jev');
   paint();
   say('Your shot. Pick a square in Jev’s waters.');
 });
 $('again').addEventListener('click', () => { els.dialog.close(); reset(); });
+$('rematch').addEventListener('click', reset);
 
 reset();
 </script>
