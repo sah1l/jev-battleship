@@ -141,9 +141,11 @@ will not resolve a relative image.
 A shot costs about $0.00017 at $0.042 per million tokens, so the shared limit caps a day at roughly $3.40.
 Days are UTC. When the shared limit is reached the game says so and stops until the next day.
 
-Serverless instances do not share memory, so these are only firm with a store: an Upstash Redis
-database connected to the Vercel project, which provides `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-Without one, or while it is unreachable, each running instance counts on its own.
+Serverless instances do not share memory, so these are only firm with a store. Install Upstash Redis
+from the Vercel Marketplace, connect it to the project and redeploy. The code reads its REST address
+and token from `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or from `UPSTASH_REDIS_REST_URL` and
+`UPSTASH_REDIS_REST_TOKEN`. Without a store, or while it is unreachable, each running instance counts
+on its own.
 
 ### Game log
 
