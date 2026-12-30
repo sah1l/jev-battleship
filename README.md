@@ -102,7 +102,7 @@ Both series and both browser games in one card:
 npm install
 cp .env.example .env        # add TYPESAFE_API_KEY, required for live decisions
 npm run dev                 # http://localhost:3000
-npm test                    # request building and shot selection
+npm test                    # request building, shot selection, limits, scoring and the game log
 npm run probe               # live benchmark, Jev vs density vs random on seeded fleets
 npm run probe -- 8 --seed 20260920 --out probe-results.json
 ```
@@ -124,10 +124,37 @@ vercel env add TYPESAFE_API_KEY production
 vercel --prod
 ```
 
-The API key stays on the server. Requests to `/api/shot` are same-origin checked, rate limited per
-instance, and validated before they reach Jev. If you deploy your own copy, change `og:url` and
+The API key stays on the server. Requests to `/api/shot` must come from the page itself, describe a
+position a real game can reach, and fit within the limits below before they reach Jev. If you deploy your own copy, change `og:url` and
 `og:image` in `public/index.html` to your domain: those have to be absolute, because LinkedIn and X
 will not resolve a relative image.
+
+### Limits
+
+| Variable | Default | Applies to |
+|---|---:|---|
+| `LIMIT_SHOTS_PER_MINUTE` | 60 | Jev's shots, per address |
+| `LIMIT_SHOTS_PER_DAY` | 1500 | Jev's shots, per address |
+| `LIMIT_SHOTS_PER_DAY_ALL` | 20000 | Jev's shots, everyone together |
+| `LIMIT_EVENTS_PER_DAY` | 20000 | game log rows, everyone together |
+
+A shot costs about $0.00017 at $0.042 per million tokens, so the shared limit caps a day at roughly $3.40.
+Days are UTC. When the shared limit is reached the game says so and stops until the next day.
+
+Serverless instances do not share memory, so these are only firm with a store: an Upstash Redis
+database connected to the Vercel project, which provides `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+Without one, or while it is unreachable, each running instance counts on its own.
+
+### Game log
+
+The page reports three events per game to `/api/event`: `started`, `left` when the tab is hidden or
+closed mid-game, and `finished`. Each carries a random game id, both sides' shots and hits, and the
+seconds played. A finish also records who won and the score, worked out on the server. No address,
+cookie or anything else about the player is recorded. The browser reports the numbers, so they are
+checked for consistency but a determined person could still fake a game.
+
+With the store connected, rows are kept for 180 days and `npm run stats -- 30` prints starts, finish
+rate, wins, scores and how far people got before leaving. Without it they only reach the function log.
 
 ## What is in here
 
@@ -135,7 +162,11 @@ will not resolve a relative image.
 |---|---|
 | `public/index.html` | the game: placement, rules, scoring, heatmap, rendering |
 | `api/shot.js` | builds Jev's request, validates its answer, picks the highest ranked legal cell |
-| `server.mjs` | local preview that routes `/api/shot` to the same handler Vercel runs |
+| `api/event.js` | checks and records game events |
+| `lib/` | request checks, rate limits and the optional store, shared by both endpoints |
+| `public/score.js` | scoring, shared by the page and the game log |
+| `stats.mjs` | summary of the game log |
+| `server.mjs` | local preview that routes `/api/*` to the same handlers Vercel runs |
 | `probe.mjs` | live benchmark against a density solver and random fire |
 | `arena/arena.mjs` | the model vs model CLI |
 | `arena/render.py`, `arena/render_chrome.py` | replays and scorecards from the saved results |

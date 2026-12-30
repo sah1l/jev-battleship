@@ -1,24 +1,25 @@
 import { TypeSafeClient, choice } from '@typesafe-ai/sdk';
+import { caller, readBody, reply, sameOrigin, setting } from '../lib/request.js';
+import { take } from '../lib/store.js';
 const N = 8;
 
 const FLEET = [4, 3, 3, 2];
 const ROWS = 'ABCDEFGH';
 const label = i => ROWS[Math.floor(i / N)] + (i % N + 1);
 
+// Two 4 s attempts and at most 1 s between them stay inside the function's maxDuration.
+// Without the cap the SDK sleeps for as long as a Retry-After header asks, up to a minute.
 let client;
-const getClient = () => client ??= new TypeSafeClient({ timeout: 4000, retry: { maxRetries: 1 } });
+const getClient = () => client ??= new TypeSafeClient({ timeout: 4000, retry: { maxRetries: 1, maxRetryAfterMs: 1000 } });
 
-// Best-effort limit per warm instance; keeps one visitor from draining the shared key.
-const LIMIT = 45, WINDOW_MS = 60_000;
-const seen = new Map();
-function limited(ip) {
-  const now = Date.now();
-  const stamps = (seen.get(ip) || []).filter(t => now - t < WINDOW_MS);
-  stamps.push(now);
-  seen.set(ip, stamps);
-  if (seen.size > 5000) seen.clear();
-  return stamps.length > LIMIT;
-}
+// One player fires at most about 26 times a minute. The first two limits are per address and leave
+// room for people sharing one. The last is for everyone together and bounds the daily bill.
+const DAY = 86_400;
+const limits = who => [
+  { key: `shot-minute:${who}`, limit: setting('LIMIT_SHOTS_PER_MINUTE', 60), seconds: 60, error: 'slow_down' },
+  { key: `shot-day:${who}`, limit: setting('LIMIT_SHOTS_PER_DAY', 1500), seconds: DAY, error: 'daily_limit' },
+  { key: 'shot-day:all', limit: setting('LIMIT_SHOTS_PER_DAY_ALL', 20_000), seconds: DAY, error: 'daily_limit' },
+];
 
 function validRemaining(remaining) {
   if (!Array.isArray(remaining) || !remaining.length || remaining.length > FLEET.length) return false;
@@ -29,6 +30,15 @@ function validRemaining(remaining) {
     pool.splice(at, 1);
   }
   return true;
+}
+
+// Only a position a real game can reach is worth a paid call.
+export function validPosition(board, remaining) {
+  if (typeof board !== 'string' || !/^[.ox#]{64}$/.test(board) || !board.includes('.') || !validRemaining(remaining)) return false;
+  const count = ch => board.split(ch).length - 1, sum = a => a.reduce((x, y) => x + y, 0);
+  const afloat = sum(remaining);
+  // Every sunk ship is fully marked, and every ship still afloat has at least one cell not hit.
+  return count('#') === sum(FLEET) - afloat && count('x') <= afloat - remaining.length;
 }
 
 // Jev decides every shot. Local code only presents the observed board and keeps the move legal.
@@ -91,40 +101,17 @@ export function selectShot(board, probabilities) {
   return { choice: target, confidence: best };
 }
 
-async function readBody(req) {
-  if (req.body !== undefined) return typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-  let raw = '';
-  for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 4096) throw new Error('too large');
-  }
-  return JSON.parse(raw || '{}');
-}
-
 export default async function handler(req, res) {
-  const send = (status, body) => {
-    res.statusCode = status;
-    res.setHeader('content-type', 'application/json');
-    res.setHeader('cache-control', 'no-store');
-    res.end(JSON.stringify(body));
-  };
+  const send = reply(res);
   if (req.method !== 'POST') return send(405, { error: 'method' });
-
-  const origin = req.headers.origin;
-  if (origin) {
-    let host = null;
-    try { host = new URL(origin).host; } catch {}
-    if (host !== req.headers.host) return send(403, { error: 'origin' });
-  }
-  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
-  if (limited(ip)) return send(429, { error: 'slow_down' });
+  if (!sameOrigin(req)) return send(403, { error: 'origin' });
 
   let body;
   try { body = await readBody(req); } catch { return send(400, { error: 'body' }); }
   const { board, remaining } = body || {};
-  if (typeof board !== 'string' || !/^[.ox#]{64}$/.test(board) || !board.includes('.') || !validRemaining(remaining)) {
-    return send(400, { error: 'board' });
-  }
+  if (!validPosition(board, remaining)) return send(400, { error: 'board' });
+  const blocked = await take(limits(caller(req)));
+  if (blocked) return send(429, { error: blocked.rule.error }, { 'retry-after': blocked.retryAfter });
 
   const started = performance.now();
   try {
@@ -139,6 +126,7 @@ export default async function handler(req, res) {
       ms: Math.round(performance.now() - started),
       model: result.model,
       tokens: result.usage?.input_tokens || 0,
+      outputTokens: result.usage?.output_tokens || 0,
       source: 'jev',
     });
   } catch (err) {

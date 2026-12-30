@@ -9,6 +9,7 @@
     "dev": "node server.mjs",
     "test": "node --test",
     "probe": "node probe.mjs",
+    "stats": "node stats.mjs",
     "arena": "node arena/arena.mjs"
   },
   "engines": {
