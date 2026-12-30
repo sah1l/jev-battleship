@@ -34,9 +34,8 @@ cells one further in the same four directions.
 | Random fire | 59.5 |
 
 Jev cannot read spatial structure off a grid, but it reads option descriptions very literally. The
-variants that lost, the held-out runs and the diagnostic positions are in
-[`tuning/REPORT.md`](tuning/REPORT.md). An exact opening request is in
-[`jev-request-example.json`](jev-request-example.json).
+prompt study that produced these numbers, along with its variants and diagnostic positions, is no
+longer in the repo; the shipped wording it settled on is in `api/shot.js`.
 
 ## Arena: two models, one fleet, fewest shots wins
 
@@ -68,7 +67,8 @@ third of the latency. It won the MiniMax series.
 
 ![Race replay: both captains clearing the same fleet on measured API time](arena/assets/race.gif)
 
-`python arena/render.py` rebuilds that replay and the scorecard from `arena/results.json`.
+`node arena/arena.mjs` writes every turn to `arena/results.json`, which is not committed. The
+renderer that turned it into the replay above is no longer in the repo.
 
 ## Browser matches
 
@@ -81,8 +81,8 @@ other's fleet, first to sink all four ships wins.
 | Jev's hits, out of the 12 it needed | 10 | 10 |
 | Jev's cost for the match | $0.0043 | $0.0055 |
 
-Jev lost both, two hits short each time. `python arena/render_chrome.py` renders these from
-[`arena/chrome/matches.json`](arena/chrome/matches.json).
+Jev lost both, two hits short each time. The replays below are the surviving record of those
+matches; the turn data and the renderer behind them are no longer in the repo.
 
 ![Claude Fable 5.1 against Jev, turn by turn](arena/assets/race-fable.gif)
 
@@ -103,13 +103,10 @@ npm install
 cp .env.example .env        # add TYPESAFE_API_KEY, required for live decisions
 npm run dev                 # http://localhost:3000
 npm test                    # request building and shot selection
-npm run probe               # live benchmark, Jev vs density vs random on seeded fleets
-npm run probe -- 8 --seed 20260920 --out probe-results.json
+npm run arena               # model vs model, best of five on identical fleets
 ```
 
-`npm run probe -- --request-module ./tuning/variant-shot.mjs` loads an archived prompt for a before
-and after comparison. The arena needs `AWS_BEARER_TOKEN_BEDROCK` for Claude on Bedrock and
-`MINIMAX_API_KEY` for MiniMax. Rendering needs Python with Pillow, plus ffmpeg on PATH.
+The arena needs `AWS_BEARER_TOKEN_BEDROCK` for Claude on Bedrock and `MINIMAX_API_KEY` for MiniMax.
 
 ## Deploy
 
@@ -136,10 +133,7 @@ will not resolve a relative image.
 | `public/index.html` | the game: placement, rules, scoring, heatmap, rendering |
 | `api/shot.js` | builds Jev's request, validates its answer, picks the highest ranked legal cell |
 | `server.mjs` | local preview that routes `/api/shot` to the same handler Vercel runs |
-| `probe.mjs` | live benchmark against a density solver and random fire |
 | `arena/arena.mjs` | the model vs model CLI |
-| `arena/render.py`, `arena/render_chrome.py` | replays and scorecards from the saved results |
-| `tuning/` | the prompt study: variants, diagnostic positions, grading, report |
 
 Scoring in the web game: a win is 500, plus 10 for each of the 64 shots not needed, plus 25 for each
 hit Jev still needed. A loss scores 25 per hit landed, so any win beats any loss.

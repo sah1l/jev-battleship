@@ -1,8 +1,8 @@
 # Browser matches
 
-`matches.json` holds two head-to-head games played on the live game page, where a frontier model
-drove Chrome and hunted Jev's fleet while Jev hunted its own. Every turn records both boards, both
-shots and Jev's round trip in milliseconds.
+Two head-to-head games played on the live game page, where a frontier model drove Chrome and hunted
+Jev's fleet while Jev hunted its own. The numbers below are the record of those matches; the turn by
+turn `matches.json` behind them is no longer committed.
 
 | | Claude Fable 5.1 | Astra (Codex) |
 |---|---:|---:|
@@ -15,8 +15,9 @@ shots and Jev's round trip in milliseconds.
 Totals come from the game page's own end screen. Jev's per turn latencies were recovered from the
 screenshots taken after every shot, and their mean matches the page to the millisecond.
 
-The raw captures are roughly 80 MB of PNGs and are not committed, so the reconstruction script is
-not here either. `matches.json` is its output and is all `../render_chrome.py` needs.
+The raw captures are roughly 80 MB of PNGs and were never committed, so the reconstruction script is
+not here either. `matches.json` was its output, and neither that file nor the renderer that drew the
+replays from it is still in the repo.
 
 These round trips are slower than the 388 ms median the arena measures. The agents took 14 to 19
 seconds per turn, so most calls opened a fresh connection.
